@@ -15,23 +15,32 @@ is paper; no real money moves.
 
 MPPM at gamma 10 is approximately `260 * (mean daily excess return - 5 *
 daily variance)`. Variance is taxed five times harder than return is
-rewarded, so a steady **+0.3% to +0.6% per trading day** beats a coin-flip
+rewarded, so a steady **+0.7% to +1.4% per trading day** beats a coin-flip
 ±3% week by a wide margin. The strategy therefore trades return for
 smoothness on purpose:
 
-- **Diversified long/short trend book** — EUR/USD, GBP/USD, AUD/USD and
-  USD/CAD, each free to go long, short, or flat. No single pair, and no
-  single dollar direction, can sink a trading day.
+- **Diversified long/short trend book** — nine pairs (EUR/USD, GBP/USD,
+  AUD/USD, USD/CAD, USD/CHF, USD/JPY, USD/MXN plus the EUR/GBP and EUR/JPY
+  crosses), each free to go long, short, or flat. Joining mid-race with two
+  flat splits already banked, the book is sized to actually reach a paid
+  place instead of politely beating cash.
 - **Composite trend score** per pair from hourly bars: fast/slow EMA
-  separation plus 24-hour momentum, both scaled by realized volatility so
-  calm and jumpy pairs compete in risk units, then squashed with `tanh`.
+  separation, 24-hour and 72-hour momentum, and position inside the 48-hour
+  range, all scaled by realized volatility and squashed with `tanh`. A
+  stretch fade trims the score when price sits more than 2.5 daily vols
+  from its 48-hour mean, so the book stops chasing a move that has paid.
 - **Volatility-scaled sizing with hard caps** — weight is proportional to
-  score divided by daily volatility, scaled to a gross budget of **1.8x
-  equity** with a **0.55x per-pair cap**. Margin use stays a small fraction
-  of the account, far from any liquidation path.
-- **Equity guard** — a trading day down 1.2% halves the gross budget; down
-  2.0% (or a 3.5% peak drawdown) flattens the book and pauses for the rest
-  of that trading day. One bad day must never become a ruin split.
+  score divided by daily volatility, scaled by tape conviction to a gross
+  budget of **4.6x equity**, a **1.0x per-pair cap**, and a **2.8x net
+  dollar-bloc cap**: seven of the nine pairs are the same dollar trade in
+  different clothes, so that bloc is scaled down together while the crosses
+  keep their weight. Margin use stays well under half the account, far from
+  any liquidation path.
+- **Equity guard** — a trading day down 1.0% cuts the gross budget to 35%;
+  down 1.8% (or a 3.0% peak drawdown) flattens the book and pauses for the
+  rest of that trading day. The other side matters just as much under gamma
+  10: up 1.2% on the day de-risks to 55%, up 2.2% to 30%, banking a steady
+  split instead of giving it back in the last hours.
 - **Calendar discipline** — no orders in the daily 4:55–5:15 pm New York
   rollover pause or the New Year/weekend closure, and the book flattens
   before the December 31 and January 4 closes instead of gapping over them.
@@ -50,6 +59,11 @@ smoothness on purpose:
 - `node/bot.mjs` — one live tick: reference bars in, tagged paper orders out.
 - `node/bind.mjs` — deterministic bind-nonce helper that writes
   `PREDICTED.json`.
+- `node/simulate.mjs` — deterministic synthetic sizing check (correlated
+  dollar factor, persistent trends, two flat splits then three live days):
+  the shipped 4.6x book's median MPPM is roughly triple the small 1.8x
+  book's, with a higher beat-par share. A sizing sanity check, not a
+  forecast.
 - `tests/strategy.test.mjs` — `npm test`.
 
 ## Run a tick

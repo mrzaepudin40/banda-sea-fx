@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   UNIVERSE, PARAMS, trendScore, targetWeights, guardState, sessionPhase,
-  tradingDayKey, planOrders, formatQty, mppmGamma10, unitValueUsd,
+  tradingDayKey, planOrders, formatQty, mppmGamma10, unitValueUsd, usdExposure,
 } from '../node/strategy.mjs';
 import { bindNonce, base32Lower } from '../node/bind.mjs';
 
@@ -23,10 +23,27 @@ test('target weights respect gross budget and per-pair cap', () => {
   for (const w of Object.values(weights)) assert.ok(Math.abs(w) <= PARAMS.perPairCap + 1e-9);
 });
 
-test('guard halves gross on a bad day and flattens on a stop day', () => {
+test('guard cuts gross on a bad day, flattens on a stop day, locks a strong day', () => {
   assert.equal(guardState({ equity: 100000, dayStartEquity: 100000, peakEquity: 100000 }).multiplier, 1);
-  assert.equal(guardState({ equity: 98700, dayStartEquity: 100000, peakEquity: 100000 }).multiplier, 0.45);
-  assert.equal(guardState({ equity: 97900, dayStartEquity: 100000, peakEquity: 100000 }).flatten, true);
+  assert.equal(guardState({ equity: 98900, dayStartEquity: 100000, peakEquity: 100000 }).multiplier, 0.35);
+  assert.equal(guardState({ equity: 98100, dayStartEquity: 100000, peakEquity: 100000 }).flatten, true);
+  assert.equal(guardState({ equity: 101300, dayStartEquity: 100000, peakEquity: 101300 }).multiplier, 0.55);
+  assert.equal(guardState({ equity: 102300, dayStartEquity: 100000, peakEquity: 102300 }).multiplier, 0.3);
+});
+
+test('dollar-bloc cap binds when every dollar pair agrees', () => {
+  const series = {};
+  for (const pair of UNIVERSE) {
+    // Strong dollar: XXX/USD falls, USD/XXX rises, crosses drift up gently.
+    const step = pair.quote === 'USD' ? -0.0006 : pair.base === 'USD' ? 0.0006 : 0.0002;
+    series[pair.symbol] = ramp(1.2, step);
+  }
+  const { weights, gross, netUsd } = targetWeights(series);
+  assert.ok(Math.abs(netUsd) <= PARAMS.netUsdCap + 1e-9, `netUsd ${netUsd}`);
+  assert.ok(gross > 2, `gross ${gross} should still use the crosses`);
+  assert.equal(usdExposure({ base: 'EUR', quote: 'USD' }, 0.5), -0.5);
+  assert.equal(usdExposure({ base: 'USD', quote: 'JPY' }, 0.5), 0.5);
+  assert.equal(usdExposure({ base: 'EUR', quote: 'GBP' }, 0.5), 0);
 });
 
 test('calendar: New Year closure, rollover, flatten, trading day key', () => {
@@ -66,6 +83,8 @@ test('unit value and qty formatting', () => {
   assert.equal(unitValueUsd({ symbol: 'USD-CAD.X', base: 'USD', quote: 'CAD' }, 1.44), 1);
   assert.equal(formatQty(123.9, 1), '123');
   assert.equal(formatQty(0, 1), '0');
+  assert.ok(Math.abs(unitValueUsd({ symbol: 'EUR-GBP.X', base: 'EUR', quote: 'GBP' }, 0.83, { 'GBP-USD': 1.27 }) - 1.0541) < 1e-9);
+  assert.ok(Math.abs(unitValueUsd({ symbol: 'EUR-JPY.X', base: 'EUR', quote: 'JPY' }, 172, { 'USD-JPY': 162 }) - 172 / 162) < 1e-9);
 });
 
 test('MPPM gamma 10 rewards steady gains and punishes variance', () => {

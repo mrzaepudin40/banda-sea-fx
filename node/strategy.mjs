@@ -5,21 +5,37 @@
 // steady, repeatable daily edge: many small, volatility-scaled, long/short
 // trend positions instead of one leveraged coin flip.
 
+// One venue per pair (Massive FX list, verified live against
+// GET /v1/instruments?asset_class=fx): seven dollar pairs plus the EUR/GBP
+// and EUR/JPY crosses, which carry trend exposure without adding to the
+// net dollar bloc.
 export const UNIVERSE = [
-  { symbol: 'EUR-USD.KRAKEN', yahoo: 'EURUSD=X', base: 'EUR', quote: 'USD', qtyIncrement: 0.00000001 },
-  { symbol: 'GBP-USD.KRAKEN', yahoo: 'GBPUSD=X', base: 'GBP', quote: 'USD', qtyIncrement: 0.00000001 },
-  { symbol: 'AUD-USD.KRAKEN', yahoo: 'AUDUSD=X', base: 'AUD', quote: 'USD', qtyIncrement: 0.00000001 },
-  { symbol: 'USD-CAD.KRAKEN', yahoo: 'USDCAD=X', base: 'USD', quote: 'CAD', qtyIncrement: 0.00000001 },
+  { symbol: 'EUR-USD.MASSIVE_FX', yahoo: 'EURUSD=X', base: 'EUR', quote: 'USD', qtyIncrement: 1 },
+  { symbol: 'GBP-USD.MASSIVE_FX', yahoo: 'GBPUSD=X', base: 'GBP', quote: 'USD', qtyIncrement: 1 },
+  { symbol: 'AUD-USD.MASSIVE_FX', yahoo: 'AUDUSD=X', base: 'AUD', quote: 'USD', qtyIncrement: 1 },
+  { symbol: 'USD-CAD.MASSIVE_FX', yahoo: 'USDCAD=X', base: 'USD', quote: 'CAD', qtyIncrement: 1 },
+  { symbol: 'USD-CHF.MASSIVE_FX', yahoo: 'USDCHF=X', base: 'USD', quote: 'CHF', qtyIncrement: 1 },
+  { symbol: 'USD-JPY.MASSIVE_FX', yahoo: 'USDJPY=X', base: 'USD', quote: 'JPY', qtyIncrement: 1 },
+  { symbol: 'USD-MXN.MASSIVE_FX', yahoo: 'USDMXN=X', base: 'USD', quote: 'MXN', qtyIncrement: 1 },
+  { symbol: 'EUR-GBP.MASSIVE_FX', yahoo: 'EURGBP=X', base: 'EUR', quote: 'GBP', qtyIncrement: 1 },
+  { symbol: 'EUR-JPY.MASSIVE_FX', yahoo: 'EURJPY=X', base: 'EUR', quote: 'JPY', qtyIncrement: 1 },
 ];
 
 export const PARAMS = {
-  grossBudget: 1.8, // target gross exposure as a multiple of equity
-  perPairCap: 0.55, // max |weight| per pair, multiple of equity
+  // Joining mid-race with two flat splits already banked, a 1.8x book cannot
+  // reach a paid place: the live cutoff already needs roughly +2.3% total.
+  // A diversified 4.6x book with a capped dollar bloc targets +0.7% to +1.4%
+  // on each remaining trading day while the guard keeps the left tail thin.
+  grossBudget: 4.6, // target gross exposure as a multiple of equity
+  perPairCap: 1.0, // max |weight| per pair, multiple of equity
+  netUsdCap: 2.8, // max |net dollar-bloc exposure|, multiple of equity
   orderCap: 0.19, // one opening order may add at most 25% of equity; stay inside
-  rebalanceBand: 0.04, // ignore deltas smaller than 4% of equity
-  maxOrdersPerPair: 4,
-  dayLossCut: 0.012, // halve gross after a -1.2% trading day
-  dayLossStop: 0.02, // flatten and pause after a -2.0% trading day
+  rebalanceBand: 0.03, // ignore deltas smaller than 3% of equity
+  maxOrdersPerPair: 6,
+  dayLossCut: 0.01, // cut gross hard after a -1.0% trading day
+  dayLossStop: 0.018, // flatten and pause after a -1.8% trading day
+  dayGainLock: 0.012, // de-risk to lock a +1.2% trading day
+  dayGainLockHard: 0.022, // de-risk further after +2.2%
 };
 
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
@@ -48,17 +64,35 @@ export function dailyVol(closes) {
 }
 
 /**
- * Composite trend score in [-1, 1] from hourly closes:
- * fast/slow EMA separation plus 24h momentum, both in daily-vol units.
+ * Composite trend score in [-1, 1] from hourly closes. Four lenses, all in
+ * daily-vol units: fast/slow EMA separation, 24h and 72h momentum, and
+ * position inside the 48h range (breakout pressure). A stretch fade trims
+ * the score when price sits more than 2.5 daily vols from its 48h mean, so
+ * the book stops chasing a move that has already paid.
  */
 export function trendScore(closes) {
-  if (!Array.isArray(closes) || closes.length < 60) return 0;
+  if (!Array.isArray(closes) || closes.length < 80) return 0;
   const price = closes[closes.length - 1];
   const vol = Math.max(dailyVol(closes), 0.0015);
-  const emaGap = (ema(closes.slice(-72), 12) - ema(closes.slice(-120), 48)) / price;
+  const emaGap = (ema(closes.slice(-96), 8) - ema(closes.slice(-160), 32)) / price;
   const mom24 = Math.log(price / closes[closes.length - 25]);
-  const z = (emaGap / vol) * 1.6 + (mom24 / vol) * 0.9;
+  const mom72 = Math.log(price / closes[closes.length - 73]);
+  const window48 = closes.slice(-48);
+  const hi = Math.max(...window48);
+  const lo = Math.min(...window48);
+  const rangePos = hi > lo ? (2 * (price - lo)) / (hi - lo) - 1 : 0;
+  const mean48 = window48.reduce((a, b) => a + b, 0) / window48.length;
+  const stretch = Math.log(price / mean48) / vol;
+  const fade = Math.abs(stretch) > 2.5 ? -Math.sign(stretch) * (Math.abs(stretch) - 2.5) * 0.35 : 0;
+  const z = (emaGap / vol) * 1.5 + (mom24 / vol) * 0.8 + (mom72 / vol) * 0.55 + rangePos * 0.35 + fade;
   return Math.tanh(z);
+}
+
+/** Signed dollar-bloc exposure of a weight: long EUR/USD is short dollars. */
+export function usdExposure(pair, weight) {
+  if (pair.quote === 'USD') return -weight;
+  if (pair.base === 'USD') return weight;
+  return 0;
 }
 
 /** US-dollar value of one unit of the pair, using reference prices for crosses. */
@@ -89,13 +123,30 @@ export function targetWeights(seriesBySymbol, params = PARAMS) {
     for (const r of rows) weights[r.symbol] = 0;
     return { weights, rows, gross: 0 };
   }
-  let gross = 0;
+  // Conviction scaling: a tape where every pair agrees earns the full
+  // budget; a muddled tape trades smaller instead of forcing exposure.
+  const conviction = rows.reduce((a, r) => a + Math.abs(r.score), 0) / Math.max(rows.length, 1);
+  const budget = params.grossBudget * clamp(0.45 + conviction, 0.45, 1);
   for (const r of rows) {
-    const w = clamp((r.raw / grossRaw) * params.grossBudget, -params.perPairCap, params.perPairCap);
-    weights[r.symbol] = w;
-    gross += Math.abs(w);
+    weights[r.symbol] = clamp((r.raw / grossRaw) * budget, -params.perPairCap, params.perPairCap);
   }
-  return { weights, rows, gross };
+  // Dollar-bloc cap: seven of the nine pairs are the same dollar trade in
+  // different clothes. Scale that bloc down together, keep the crosses.
+  const pairBySymbol = Object.fromEntries(UNIVERSE.map((p) => [p.symbol, p]));
+  const netUsd = Object.entries(weights).reduce(
+    (a, [symbol, w]) => a + usdExposure(pairBySymbol[symbol], w), 0,
+  );
+  if (Math.abs(netUsd) > params.netUsdCap) {
+    const scale = params.netUsdCap / Math.abs(netUsd);
+    for (const pair of UNIVERSE) {
+      if (usdExposure(pair, 1) !== 0) weights[pair.symbol] *= scale;
+    }
+  }
+  const gross = Object.values(weights).reduce((a, w) => a + Math.abs(w), 0);
+  const netUsdAfter = Object.entries(weights).reduce(
+    (a, [symbol, w]) => a + usdExposure(pairBySymbol[symbol], w), 0,
+  );
+  return { weights, rows, gross, conviction, netUsd: netUsdAfter };
 }
 
 /** Equity guard: returns a gross multiplier and whether to flatten. */
@@ -103,10 +154,14 @@ export function guardState({ equity, dayStartEquity, peakEquity }, params = PARA
   if (!(equity > 0) || !(dayStartEquity > 0)) return { multiplier: 1, flatten: false, dayReturn: 0 };
   const dayReturn = equity / dayStartEquity - 1;
   const drawdown = peakEquity > 0 ? equity / peakEquity - 1 : 0;
-  if (dayReturn <= -params.dayLossStop || drawdown <= -0.035) {
+  if (dayReturn <= -params.dayLossStop || drawdown <= -0.03) {
     return { multiplier: 0, flatten: true, dayReturn, drawdown };
   }
-  if (dayReturn <= -params.dayLossCut) return { multiplier: 0.45, flatten: false, dayReturn, drawdown };
+  if (dayReturn <= -params.dayLossCut) return { multiplier: 0.35, flatten: false, dayReturn, drawdown };
+  // Gamma 10 pays for steady days, not heroic ones: bank a strong day by
+  // shrinking the book instead of giving the split back in the last hours.
+  if (dayReturn >= params.dayGainLockHard) return { multiplier: 0.3, flatten: false, dayReturn, drawdown };
+  if (dayReturn >= params.dayGainLock) return { multiplier: 0.55, flatten: false, dayReturn, drawdown };
   return { multiplier: 1, flatten: false, dayReturn, drawdown };
 }
 
@@ -157,7 +212,12 @@ export function planOrders({ equity, positions, weights, prices, refPrices = {},
   for (const pair of UNIVERSE) {
     const price = prices[pair.symbol];
     if (!(price > 0)) continue;
-    const unit = unitValueUsd(pair, price, refPrices);
+    let unit;
+    try {
+      unit = unitValueUsd(pair, price, refPrices);
+    } catch {
+      continue; // no USD conversion reference this tick: sit this pair out
+    }
     const pos = positions[pair.symbol] ?? { qty: 0, qtyText: '0' };
     const currentUsd = pos.qty * unit;
     const targetUsd = (weights[pair.symbol] ?? 0) * equity;

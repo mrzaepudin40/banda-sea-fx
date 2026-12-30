@@ -115,16 +115,18 @@ async function main() {
   let weights = {};
   let rows = [];
   let gross = 0;
+  let conviction = null;
+  let netUsd = null;
   if (flatten) {
     for (const pair of UNIVERSE) weights[pair.symbol] = 0;
   } else {
     const params = { ...PARAMS, grossBudget: PARAMS.grossBudget * guard.multiplier };
-    ({ weights, rows, gross } = targetWeights(series, params));
+    ({ weights, rows, gross, conviction, netUsd } = targetWeights(series, params));
   }
 
   console.log(JSON.stringify({
     phase, dayKey, equity, dayReturn: guard.dayReturn ?? 0, guardMultiplier: guard.multiplier,
-    flatten, grossBudget: PARAMS.grossBudget, gross,
+    flatten, grossBudget: PARAMS.grossBudget, gross, conviction, netUsd,
     scores: Object.fromEntries(rows.map((r) => [r.symbol, Number(r.score.toFixed(3))])),
     weights: Object.fromEntries(Object.entries(weights).map(([k, v]) => [k, Number(v.toFixed(3))])),
     positions: Object.fromEntries(Object.entries(positions).map(([k, v]) => [k, v.qty])),

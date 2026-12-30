@@ -1,0 +1,16 @@
+{
+  "name": "banda-sea-fx",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Diversified major-pair forex trend bot for predicted.gg paper markets, sized for MPPM gamma=10.",
+  "scripts": {
+    "test": "node --test tests/strategy.test.mjs",
+    "tick": "node node/bot.mjs",
+    "dry": "DRY_RUN=1 node node/bot.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT"
+}
